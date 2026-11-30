@@ -65,3 +65,31 @@ def test_append_and_reset_persist(tmp_path: Path) -> None:
 
     assert session.source == ""
     assert snapshot.read_text(encoding="utf-8") == ""
+
+
+def test_append_successful_cell_skips_main() -> None:
+    session = SessionSourceManager()
+
+    # Helper function without main should be appended to session source
+    session.append_successful_cell("fn helper() -> i32: return 42")
+    assert session.source == "fn helper() -> i32: return 42"
+
+    # Cell defining fn main() should be skipped in session prelude
+    session.append_successful_cell(
+        "fn main() -> i32: print(helper()); return 0"
+    )
+    assert session.source == "fn helper() -> i32: return 42"
+
+    # Subsequent cell builds correctly with helper prelude
+    assert (
+        session.build_source("print(99)")
+        == "fn helper() -> i32: return 42\n\nprint(99)"
+    )
+    assert (
+        session.build_source("fn main() -> i32: print(99); return 0")
+        == (
+            "fn helper() -> i32: return 42\n\n"
+            "fn main() -> i32: print(99); return 0"
+        )
+    )
+
