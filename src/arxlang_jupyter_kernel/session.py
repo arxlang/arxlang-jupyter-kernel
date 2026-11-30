@@ -5,6 +5,7 @@ title: Manage persisted session source for the Arx Jupyter kernel.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -83,6 +84,8 @@ class SessionSourceManager:
         """
         normalized = cell.strip()
         if not normalized:
+            return
+        if re.search(r"\bfn\s+main\b", normalized):
             return
         self._cells.append(normalized)
         self._persist()
