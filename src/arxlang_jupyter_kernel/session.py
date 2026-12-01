@@ -17,12 +17,15 @@ class SessionSourceManager:
     attributes:
       snapshot_path:
         type: Path | None
-      _cells:
+      _helper_cells:
         type: list[str]
+      _active_main:
+        type: str | None
     """
 
     snapshot_path: Path | None = None
-    _cells: list[str] = field(default_factory=list, init=False)
+    _helper_cells: list[str] = field(default_factory=list, init=False)
+    _active_main: str | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         """
@@ -36,7 +39,7 @@ class SessionSourceManager:
 
         persisted = self.snapshot_path.read_text(encoding="utf-8").strip()
         if persisted:
-            self._cells = [persisted]
+            self._helper_cells = [persisted]
 
     @classmethod
     def from_env(cls) -> SessionSourceManager:
@@ -52,11 +55,14 @@ class SessionSourceManager:
     @property
     def source(self) -> str:
         """
-        title: Return concatenated source for all successful cells.
+        title: Return concatenated source for helper cells and active main.
         returns:
           type: str
         """
-        return "\n\n".join(self._cells)
+        parts = list(self._helper_cells)
+        if self._active_main:
+            parts.append(self._active_main)
+        return "\n\n".join(parts)
 
     def build_source(self, new_cell: str) -> str:
         """
@@ -67,17 +73,33 @@ class SessionSourceManager:
         returns:
           type: str
         """
-        prelude = self.source.strip()
         cell = new_cell.strip()
-        if prelude and cell:
-            return f"{prelude}\n\n{cell}"
-        if prelude:
-            return prelude
-        return cell
+        if not cell:
+            return self.source
+
+        prelude = "\n\n".join(self._helper_cells)
+
+        if re.search(r"\bfn\s+main\b", cell):
+            return f"{prelude}\n\n{cell}" if prelude else cell
+
+        if re.search(r"\b(fn\s+\w+|struct\s+|enum\s+)\b", cell):
+            # Helper definition: compile with dummy main so Arx compiles
+            dummy_main = "fn main() -> i32:\n    return 0"
+            if prelude:
+                return f"{prelude}\n\n{cell}\n\n{dummy_main}"
+            return f"{cell}\n\n{dummy_main}"
+
+        # Top-level statements: wrap in fn main()
+        indented = "\n".join(
+            f"    {line}" if line.strip() else ""
+            for line in cell.splitlines()
+        )
+        wrapped = f"fn main() -> i32:\n{indented}\n    return 0"
+        return f"{prelude}\n\n{wrapped}" if prelude else wrapped
 
     def append_successful_cell(self, cell: str) -> None:
         """
-        title: Append a successful cell to the session prelude.
+        title: Append a successful cell to the session state.
         parameters:
           cell:
             type: str
@@ -85,16 +107,26 @@ class SessionSourceManager:
         normalized = cell.strip()
         if not normalized:
             return
+
         if re.search(r"\bfn\s+main\b", normalized):
-            return
-        self._cells.append(normalized)
+            self._active_main = normalized
+        elif re.search(r"\b(fn\s+\w+|struct\s+|enum\s+)\b", normalized):
+            self._helper_cells.append(normalized)
+        else:
+            indented = "\n".join(
+                f"    {line}" if line.strip() else ""
+                for line in normalized.splitlines()
+            )
+            self._active_main = f"fn main() -> i32:\n{indented}\n    return 0"
+
         self._persist()
 
     def reset(self) -> None:
         """
         title: Clear all persisted and in-memory session source.
         """
-        self._cells.clear()
+        self._helper_cells.clear()
+        self._active_main = None
         self._persist()
 
     def _persist(self) -> None:
