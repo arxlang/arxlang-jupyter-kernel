@@ -29,7 +29,8 @@ def test_from_env_loads_existing_snapshot(
     assert session.snapshot_path == snapshot
     assert session.source == "let answer = 42"
     assert session.build_source("print(answer)") == (
-        "let answer = 42\n\nprint(answer)"
+        "let answer = 42\n\n"
+        "fn main() -> i32:\n    print(answer)\n    return 0"
     )
     assert session.build_source("   ") == "let answer = 42"
 
@@ -43,23 +44,30 @@ def test_snapshot_path_missing_file(tmp_path: Path) -> None:
 def test_build_source_when_prelude_empty() -> None:
     session = SessionSourceManager()
 
-    assert session.build_source("  new_value() ") == "new_value()"
+    assert session.build_source("  new_value() ") == (
+        "fn main() -> i32:\n    new_value()\n    return 0"
+    )
 
 
 def test_append_and_reset_persist(tmp_path: Path) -> None:
+    session = SessionSourceManager()
     snapshot = tmp_path / "nested" / "snapshot.x"
-    session = SessionSourceManager(snapshot_path=snapshot)
+    session.snapshot_path = snapshot
 
+    # Top-level statement cells become the wrapped active main
     session.append_successful_cell("  first()  ")
     session.append_successful_cell("   ")
 
-    assert session.source == "first()"
-    assert snapshot.read_text(encoding="utf-8") == "first()\n"
+    expected_first = "fn main() -> i32:\n    first()\n    return 0"
+    assert session.source == expected_first
+    assert snapshot.read_text(encoding="utf-8") == f"{expected_first}\n"
 
+    # A new top-level cell replaces the previous active main
     session.append_successful_cell("second()")
 
-    assert session.source == "first()\n\nsecond()"
-    assert snapshot.read_text(encoding="utf-8") == "first()\n\nsecond()\n"
+    expected_second = "fn main() -> i32:\n    second()\n    return 0"
+    assert session.source == expected_second
+    assert snapshot.read_text(encoding="utf-8") == f"{expected_second}\n"
 
     session.reset()
 
@@ -74,22 +82,18 @@ def test_append_successful_cell_skips_main() -> None:
     session.append_successful_cell("fn helper() -> i32: return 42")
     assert session.source == "fn helper() -> i32: return 42"
 
-    # Cell defining fn main() should be skipped in session prelude
+    # Cell defining fn main() updates the active main
     session.append_successful_cell(
         "fn main() -> i32: print(helper()); return 0"
     )
-    assert session.source == "fn helper() -> i32: return 42"
-
-    # Subsequent cell builds correctly with helper prelude
-    assert (
-        session.build_source("print(99)")
-        == "fn helper() -> i32: return 42\n\nprint(99)"
+    assert session.source == (
+        "fn helper() -> i32: return 42\n\n"
+        "fn main() -> i32: print(helper()); return 0"
     )
-    assert (
-        session.build_source("fn main() -> i32: print(99); return 0")
-        == (
-            "fn helper() -> i32: return 42\n\n"
-            "fn main() -> i32: print(99); return 0"
-        )
+
+    # Top-level statement builds with helper prelude and wrapping main
+    assert session.build_source("print(99)") == (
+        "fn helper() -> i32: return 42\n\n"
+        "fn main() -> i32:\n    print(99)\n    return 0"
     )
 
